@@ -29,26 +29,7 @@ let emailTemplate = `
       <p>Hi {{name}},</p>
 
       <p style="text-wrap: pretty;">{{message}}</p>
-      <div style="display: flex; width: 100%">
-        <a
-          href="{{cta_link}}"
-          target="_blank"
-          style="
-            display: inline-block;
-            text-align: center;
-            margin: 10px auto;
-            padding: 18px 36px;
-            background-color: #51d56b;
-            text-decoration: none;
-            font-size: 18px;
-            font-weight: bold;
-            border-radius: 6px;
-            color: #ffffff;
-          "
-        >
-          {{cta_text}}
-        </a>
-      </div>
+      {{action_block}}
       <p style="text-wrap: pretty;">{{note}}</p>
 
       <div
@@ -75,12 +56,59 @@ let emailTemplate = `
 
 `;
 const fillTemplate = (data, template = emailTemplate) => {
+  let actionBlock = "";
+
+  if (data.otp_code) {
+    actionBlock = `
+      <div style="margin: 20px auto; text-align: center;">
+        <div
+          style="
+            display: inline-block;
+            min-width: 180px;
+            padding: 16px 24px;
+            border-radius: 10px;
+            background-color: #f3fff5;
+            border: 1px solid #51d56b;
+            color: #1f2937;
+            font-size: 28px;
+            font-weight: 800;
+            letter-spacing: 10px;
+          "
+        >
+          ${data.otp_code}
+        </div>
+      </div>
+    `;
+  } else if (data.cta_link) {
+    actionBlock = `
+      <div style="display: flex; width: 100%">
+        <a
+          href="${data.cta_link}"
+          target="_blank"
+          style="
+            display: inline-block;
+            text-align: center;
+            margin: 10px auto;
+            padding: 18px 36px;
+            background-color: #51d56b;
+            text-decoration: none;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 6px;
+            color: #ffffff;
+          "
+        >
+          ${data.cta_text || "Click Here"}
+        </a>
+      </div>
+    `;
+  }
+
   return template
     .replace(/{{title}}/g, data.title || "")
     .replace(/{{name}}/g, data.name || "there")
     .replace(/{{message}}/g, data.message || "")
-    .replace(/{{cta_link}}/g, data.cta_link || "")
-    .replace(/{{cta_text}}/g, data.cta_text || "Click Here")
+    .replace(/{{action_block}}/g, actionBlock)
     .replace(/{{note}}/g, data.note || "");
 };
 

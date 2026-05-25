@@ -57,6 +57,17 @@ app.use("/mail", mailRoutes);
 app.use("/payment", paymentRoutes); // Register payment routes
 app.use("/admin", adminRoutes);
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log("Server is listening on port", PORT);
+});
+
+server.on("error", (error) => {
+  if (error.code === "EADDRINUSE") {
+    console.error(
+      `Port ${PORT} is already in use. Stop the process using this port or update PORT in Backend/.env.`
+    );
+    process.exit(1);
+  }
+
+  throw error;
 });

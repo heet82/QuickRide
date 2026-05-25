@@ -1,3 +1,4 @@
+/* eslint-disable react/prop-types */
 import axios from "axios";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -32,10 +33,10 @@ function CaptainProtectedWrapper({ children }) {
           localStorage.setItem(
             "userData",
             JSON.stringify({ type: "captain", data: captain, }));
+          setIsVerified(captain.sessionEmailVerified === true);
         }
-        setIsVerified(captain.emailVerified)
       })
-      .catch((err) => {
+      .catch(() => {
         localStorage.removeItem("token");
         localStorage.removeItem("userData");
         navigate("/captain/login");

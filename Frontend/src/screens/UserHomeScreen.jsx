@@ -29,9 +29,10 @@ const userNavItems = [
 ];
 
 function UserHomeScreen() {
+  const rideRequestTimeoutMs = Number(import.meta.env.VITE_RIDE_TIMEOUT || 30000);
   const token = localStorage.getItem("token"); // this token is in use
   const { socket } = useContext(SocketDataContext);
-  const { user } = useUser();
+  const { user, setUser } = useUser();
   const [messages, setMessages] = useState(
     JSON.parse(localStorage.getItem("messages")) || []
   );
@@ -60,6 +61,7 @@ function UserHomeScreen() {
   });
   const [confirmedRideData, setConfirmedRideData] = useState(null);
   const [driverLocation, setDriverLocation] = useState(null);
+  const [currentRideId, setCurrentRideId] = useState(null);
   const rideTimeout = useRef(null);
 
   // Panels
@@ -155,6 +157,23 @@ function UserHomeScreen() {
   }
 };
 
+  const refreshUserProfile = async () => {
+    const response = await axios.get(`${import.meta.env.VITE_SERVER_URL}/user/profile`, {
+      headers: {
+        token,
+      },
+    });
+
+    const latestUser = response.data?.user;
+    if (latestUser) {
+      setUser(latestUser);
+      localStorage.setItem(
+        "userData",
+        JSON.stringify({ type: "user", data: latestUser })
+      );
+    }
+  };
+
 
   const createRide = async () => {
     try {
@@ -190,11 +209,12 @@ function UserHomeScreen() {
       localStorage.setItem("rideDetails", JSON.stringify(rideData));
       setLoading(false);
       setRideCreated(true);
+      setCurrentRideId(response.data._id);
 
-      // Automatically cancel the ride after 1.5 minutes
+      // Automatically cancel the ride after the configured timeout if nobody accepts it
       rideTimeout.current = setTimeout(() => {
-        cancelRide();
-      }, import.meta.env.VITE_RIDE_TIMEOUT);
+        cancelRide({ timedOut: true });
+      }, rideRequestTimeoutMs);
       
     } catch (error) {
       Console.log(error);
@@ -202,35 +222,41 @@ function UserHomeScreen() {
     }
   };
 
-  const cancelRide = async () => {
+  const cancelRide = async ({ timedOut = false } = {}) => {
     const rideDetails = JSON.parse(localStorage.getItem("rideDetails"));
+    const rideId = currentRideId || rideDetails?._id || rideDetails?.confirmedRideData?._id;
+
+    if (!rideId) {
+      setDefaults();
+      return;
+    }
+
     try {
       setLoading(true);
       await axios.get(
-        `${import.meta.env.VITE_SERVER_URL}/ride/cancel?rideId=${rideDetails._id || rideDetails.confirmedRideData._id
-        }`,
-        {
-          pickup: pickupLocation,
-          destination: destinationLocation,
-          vehicleType: selectedVehicle,
-        },
+        `${import.meta.env.VITE_SERVER_URL}/ride/cancel?rideId=${rideId}`,
         {
           headers: {
             token: token,
           },
         }
       );
+      clearTimeout(rideTimeout.current);
       setLoading(false);
       updateLocation();
       setShowRideDetailsPanel(false);
       setShowSelectVehiclePanel(false);
       setShowFindTripPanel(true);
       setDefaults();
+      setMessages([]);
       localStorage.removeItem("rideDetails");
       localStorage.removeItem("panelDetails");
       localStorage.removeItem("messages");
       localStorage.removeItem("showPanel");
       localStorage.removeItem("showBtn");
+      if (timedOut) {
+        alert("No captain accepted your ride within 30 seconds. Please try booking again.");
+      }
     } catch (error) {
       Console.log(error);
       setLoading(false);
@@ -249,6 +275,10 @@ function UserHomeScreen() {
       bike: 0,
     });
     setConfirmedRideData(null);
+    setCurrentRideId(null);
+    setDriverLocation(null);
+    setRouteCoords([]);
+    setMapMarkers([]);
     setRideCreated(false);
   };
 
@@ -311,25 +341,37 @@ function UserHomeScreen() {
       }
       
       setConfirmedRideData(data);
+      setCurrentRideId(data._id);
       setDriverLocation(null);
     };
 
     // Handler for ride started
     const handleRideStarted = (data) => {
       Console.log("Ride started", data);
+      setConfirmedRideData(data);
+      setCurrentRideId(data._id);
     };
 
     // Handler for ride ended
-    const handleRideEnded = () => {
+    const handleRideEnded = async () => {
       Console.log("Ride Ended");
+      clearTimeout(rideTimeout.current);
       setShowRideDetailsPanel(false);
       setShowSelectVehiclePanel(false);
       setShowFindTripPanel(true);
       setDefaults();
+      setMessages([]);
+      localStorage.removeItem("messages");
       localStorage.removeItem("rideDetails");
       localStorage.removeItem("panelDetails");
       setDriverLocation(null);
       setIsRideMinimized(false);
+
+      try {
+        await refreshUserProfile();
+      } catch (error) {
+        Console.error("Failed to refresh user profile after ride end:", error);
+      }
 
       if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
@@ -419,6 +461,7 @@ function UserHomeScreen() {
       setSelectedVehicle(ride.vehicleType);
       setFare(ride.fare);
       setConfirmedRideData(ride.confirmedRideData);
+      setCurrentRideId(ride._id || ride.confirmedRideData?._id || null);
     }
 
     if (storedPanelDetails) {
@@ -432,6 +475,7 @@ function UserHomeScreen() {
   // Store Ride Details
   useEffect(() => {
     const rideData = {
+      _id: currentRideId || confirmedRideData?._id || null,
       pickup: pickupLocation,
       destination: destinationLocation,
       pickupCoordinates: pickupSelection
@@ -446,6 +490,7 @@ function UserHomeScreen() {
     };
     localStorage.setItem("rideDetails", JSON.stringify(rideData));
   }, [
+    currentRideId,
     pickupLocation,
     destinationLocation,
     pickupSelection,

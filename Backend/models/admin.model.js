@@ -1,5 +1,8 @@
 const mongoose = require("mongoose");
-const bcrypt = require("bcrypt");
+const bcrypt = require("bcryptjs");
+const { promisify } = require("util");
+const bcryptHash = promisify(bcrypt.hash);
+const bcryptCompare = promisify(bcrypt.compare);
 const jwt = require("jsonwebtoken");
 
 const adminSchema = new mongoose.Schema(
@@ -29,16 +32,26 @@ const adminSchema = new mongoose.Schema(
       enum: ["admin"],
       default: "admin",
     },
+    walletBalance: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    lifetimeRevenue: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
   },
   { timestamps: true }
 );
 
 adminSchema.statics.hashPassword = function (password) {
-  return bcrypt.hash(password, 10);
+  return bcryptHash(password, 10);
 };
 
 adminSchema.methods.comparePassword = function (password) {
-  return bcrypt.compare(password, this.password);
+  return bcryptCompare(password, this.password);
 };
 
 adminSchema.methods.generateAuthToken = function () {

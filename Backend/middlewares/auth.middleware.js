@@ -5,9 +5,9 @@ const captainModel = require("../models/captain.model");
 
 module.exports.authUser = async (req, res, next) => {
   const token =
-  req.cookies.token ||
   req.headers.token ||
-  req.headers.authorization?.split(" ")[1];
+  req.headers.authorization?.split(" ")[1] ||
+  req.cookies.token;
 
 
   if (!token) {
@@ -41,6 +41,8 @@ module.exports.authUser = async (req, res, next) => {
       rides: user.rides,
       socketId: user.socketId,
       emailVerified: user.emailVerified || false,
+      sessionEmailVerified: decoded.sessionEmailVerified === true,
+      sessionVerificationId: decoded.sessionVerificationId || null,
       accountStatus: user.accountStatus || "active",
       role: user.role || "user", // Include role from JWT
     };
@@ -57,7 +59,10 @@ module.exports.authUser = async (req, res, next) => {
 };
 
 module.exports.authCaptain = async (req, res, next) => {
-  const token = req.cookies.token || req.headers.token;
+  const token =
+    req.headers.token ||
+    req.headers.authorization?.split(" ")[1] ||
+    req.cookies.token;
 
   if (!token) {
     return res.status(401).json({ message: "Unauthorized User" });
@@ -91,7 +96,11 @@ module.exports.authCaptain = async (req, res, next) => {
       rides: captain.rides,
       socketId: captain.socketId,
       emailVerified: captain.emailVerified,
+      sessionEmailVerified: decoded.sessionEmailVerified === true,
+      sessionVerificationId: decoded.sessionVerificationId || null,
       vehicle: captain.vehicle,
+      walletBalance: captain.walletBalance || 0,
+      lifetimeEarnings: captain.lifetimeEarnings || 0,
       status: captain.status,
       accountStatus: captain.accountStatus || "active",
       licenseNumber: captain.licenseNumber || "",

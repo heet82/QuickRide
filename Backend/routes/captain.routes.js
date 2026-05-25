@@ -11,10 +11,19 @@ router.post("/register",
     body("password").isLength({ min: 8 }).withMessage("Password must be at least 8 characters long"),
     body("phone").isLength({ min: 10, max: 10 }).withMessage("Phone Number should be of 10 characters only"),
     body("fullname.firstname").isLength({min:3}).withMessage("First name must be at least 3 characters long"),
+    body("vehicle.color").trim().isLength({ min: 3 }).withMessage("Vehicle color must be at least 3 characters long"),
+    body("vehicle.number").trim().isLength({ min: 3 }).withMessage("Vehicle number must be at least 3 characters long"),
+    body("vehicle.capacity").isInt({ min: 1 }).withMessage("Vehicle capacity must be at least 1"),
+    body("vehicle.type").isIn(["car", "bike", "auto"]).withMessage("Vehicle type must be car, bike, or auto"),
     captainController.registerCaptain
 );
 
-router.post("/verify-email", captainController.verifyEmail);
+router.post(
+    "/verify-email",
+    authCaptain,
+    body("otp").isLength({ min: 6, max: 6 }).withMessage("Verification OTP must be 6 digits"),
+    captainController.verifyEmail
+);
 
 router.post("/login", 
     body("email").isEmail().withMessage("Invalid Email"),

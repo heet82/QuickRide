@@ -1,3 +1,4 @@
+/* eslint-disable react/prop-types */
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -15,6 +16,7 @@ const cardConfig = [
   { key: "activeRides", label: "Active Rides", icon: Activity },
   { key: "completedRidesToday", label: "Completed Today", icon: UserSquare2 },
   { key: "totalRevenue", label: "Platform Revenue", icon: IndianRupee, currency: true },
+  { key: "walletBalance", label: "Admin Wallet", icon: IndianRupee, currency: true },
 ];
 
 function MetricCard({ label, value, icon: Icon, currency = false }) {

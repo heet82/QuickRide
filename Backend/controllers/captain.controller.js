@@ -3,7 +3,13 @@ const captainModel = require("../models/captain.model");
 const captainService = require("../services/captain.service");
 const { validationResult } = require("express-validator");
 const blacklistTokenModel = require("../models/blacklistToken.model");
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
+
+const hashOtp = (otp) =>
+  crypto.createHash("sha256").update(String(otp)).digest("hex");
+
+const createVerificationSessionId = () => crypto.randomUUID();
 
 module.exports.registerCaptain = asyncHandler(async (req, res) => {
   const errors = validationResult(req);
@@ -32,7 +38,19 @@ module.exports.registerCaptain = asyncHandler(async (req, res) => {
     vehicle.type
   );
 
-  const token = captain.generateAuthToken();
+  const sessionVerificationId = createVerificationSessionId();
+  captain.emailVerificationOtp = {
+    codeHash: null,
+    sessionId: sessionVerificationId,
+    expiresAt: null,
+    sentAt: null,
+  };
+  await captain.save();
+
+  const token = captain.generateAuthToken({
+    sessionEmailVerified: false,
+    sessionVerificationId,
+  });
   res
     .status(201)
     .json({ message: "Captain registered successfully", token, captain });
@@ -44,32 +62,71 @@ module.exports.verifyEmail = asyncHandler(async (req, res) => {
     return res.status(400).json(errors.array());
   }
 
-  const { token } = req.body;
-    if (!token) {
-      return res.status(400).json({ message: "Invalid verification link", error: "Token is required" });
-    }
-  
-    let decodedTokenData = jwt.verify(token, process.env.JWT_SECRET);
-    if (!decodedTokenData || decodedTokenData.purpose !== "email-verification") {
-      return res.status(400).json({ message: "You're trying to use an invalid or expired verification link", error: "Invalid token" });
-    }
-  
-    let captain = await captainModel.findOne({ _id: decodedTokenData.id });
-  
-    if (!captain) {
-      return res.status(404).json({ message: "User not found. Please ask for another verification link." });
-    }
-  
-    if (captain.emailVerified) {
-      return res.status(400).json({ message: "Email already verified" });
-    }
-  
-    captain.emailVerified = true;
-    await captain.save();
-  
-    res.status(200).json({
-      message: "Email verified successfully",
-    });
+  const { otp } = req.body;
+  if (!otp) {
+    return res.status(400).json({ message: "Verification OTP is required" });
+  }
+
+  const captain = await captainModel.findById(req.captain._id);
+
+  if (!captain) {
+    return res.status(404).json({ message: "User not found. Please login again and try once more." });
+  }
+
+  if (!captain.emailVerificationOtp?.codeHash || !captain.emailVerificationOtp?.expiresAt) {
+    return res.status(400).json({ message: "Please request a new verification OTP first." });
+  }
+
+  if (
+    !req.captain.sessionVerificationId ||
+    captain.emailVerificationOtp.sessionId !== req.captain.sessionVerificationId
+  ) {
+    return res.status(400).json({ message: "This OTP belongs to an older login session. Please request a new OTP." });
+  }
+
+  if (captain.emailVerificationOtp.expiresAt.getTime() < Date.now()) {
+    return res.status(400).json({ message: "Your verification OTP has expired. Please request a new one." });
+  }
+
+  if (hashOtp(otp) !== captain.emailVerificationOtp.codeHash) {
+    return res.status(400).json({ message: "Invalid verification OTP" });
+  }
+
+  captain.emailVerified = true;
+  captain.emailVerificationOtp = {
+    codeHash: null,
+    sessionId: req.captain.sessionVerificationId,
+    expiresAt: null,
+    sentAt: null,
+  };
+  await captain.save();
+
+  const token = captain.generateAuthToken({
+    sessionEmailVerified: true,
+    sessionVerificationId: req.captain.sessionVerificationId,
+  });
+  res.cookie("token", token);
+
+  res.status(200).json({
+    message: "Email verified successfully",
+    token,
+    captain: {
+      _id: captain._id,
+      fullname: captain.fullname,
+      email: captain.email,
+      phone: captain.phone,
+      rides: captain.rides,
+      socketId: captain.socketId,
+      emailVerified: captain.emailVerified,
+      sessionEmailVerified: true,
+      vehicle: captain.vehicle,
+      walletBalance: captain.walletBalance || 0,
+      lifetimeEarnings: captain.lifetimeEarnings || 0,
+      status: captain.status,
+      accountStatus: captain.accountStatus || "active",
+      licenseNumber: captain.licenseNumber || "",
+    },
+  });
 });
 
 module.exports.loginCaptain = asyncHandler(async (req, res) => {
@@ -95,9 +152,40 @@ module.exports.loginCaptain = asyncHandler(async (req, res) => {
     return res.status(404).json({ message: "Invalid email or password" });
   }
 
-  const token = captain.generateAuthToken();
+  const sessionVerificationId = createVerificationSessionId();
+  captain.emailVerificationOtp = {
+    codeHash: null,
+    sessionId: sessionVerificationId,
+    expiresAt: null,
+    sentAt: null,
+  };
+  await captain.save();
+
+  const token = captain.generateAuthToken({
+    sessionEmailVerified: false,
+    sessionVerificationId,
+  });
   res.cookie("token", token);
-  res.json({ message: "Logged in successfully", token, captain });
+  res.json({
+    message: "Logged in successfully",
+    token,
+    captain: {
+      _id: captain._id,
+      fullname: captain.fullname,
+      email: captain.email,
+      phone: captain.phone,
+      rides: captain.rides,
+      socketId: captain.socketId,
+      emailVerified: captain.emailVerified,
+      sessionEmailVerified: false,
+      vehicle: captain.vehicle,
+      walletBalance: captain.walletBalance || 0,
+      lifetimeEarnings: captain.lifetimeEarnings || 0,
+      status: captain.status,
+      accountStatus: captain.accountStatus || "active",
+      licenseNumber: captain.licenseNumber || "",
+    },
+  });
 });
 
 module.exports.captainProfile = asyncHandler(async (req, res) => {

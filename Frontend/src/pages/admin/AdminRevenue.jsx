@@ -1,3 +1,4 @@
+/* eslint-disable react/prop-types */
 import { useEffect, useState } from "react";
 import { CalendarRange, IndianRupee, ReceiptText, WalletCards } from "lucide-react";
 import AdminShell from "../../components/AdminShell";
@@ -88,6 +89,7 @@ function AdminRevenue() {
             <RevenueCard label="Total Revenue" value={revenue.totalRevenue} icon={WalletCards} />
             <RevenueCard label="Today's Revenue" value={revenue.todayRevenue} icon={IndianRupee} />
             <RevenueCard label="Monthly Revenue" value={revenue.monthlyRevenue} icon={CalendarRange} />
+            <RevenueCard label="Wallet Balance" value={revenue.walletBalance} icon={WalletCards} />
             <RevenueCard label="Completed Rides" value={revenue.totalRides} icon={ReceiptText} currency={false} />
           </div>
 

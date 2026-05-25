@@ -1,5 +1,8 @@
 const mongoose = require("mongoose");
-const bcrypt = require("bcrypt");
+const bcrypt = require("bcryptjs");
+const { promisify } = require("util");
+const bcryptHash = promisify(bcrypt.hash);
+const bcryptCompare = promisify(bcrypt.compare);
 const jwt = require("jsonwebtoken");
 
 const captainSchema = new mongoose.Schema(
@@ -52,6 +55,16 @@ const captainSchema = new mongoose.Schema(
         ref: "Ride",
       },
     ],
+    walletBalance: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    lifetimeEarnings: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     status: {
       type: String,
       enum: ["active", "inactive"],
@@ -101,7 +114,25 @@ const captainSchema = new mongoose.Schema(
     },
     emailVerified: {
       type: Boolean,
-      default: true, // just for now 
+      default: false,
+    },
+    emailVerificationOtp: {
+      codeHash: {
+        type: String,
+        default: null,
+      },
+      sessionId: {
+        type: String,
+        default: null,
+      },
+      expiresAt: {
+        type: Date,
+        default: null,
+      },
+      sentAt: {
+        type: Date,
+        default: null,
+      },
     },
   },
   { timestamps: true }
@@ -115,12 +146,14 @@ captainSchema.index({ location: "2dsphere" });
 captainSchema.index({ "vehicle.type": 1, isOnline: 1, status: 1 });
 
 captainSchema.statics.hashPassword = async function (password) {
-  return await bcrypt.hash(password, 10);
+  return await bcryptHash(password, 10);
 };
 
-captainSchema.methods.generateAuthToken = function () {
+captainSchema.methods.generateAuthToken = function (options = {}) {
+  const { sessionEmailVerified = false, sessionVerificationId = null } = options;
+
   return jwt.sign(
-    { id: this._id, userType: "captain" },
+    { id: this._id, userType: "captain", sessionEmailVerified, sessionVerificationId },
     process.env.JWT_SECRET,
     {
       expiresIn: "24h",
@@ -129,7 +162,7 @@ captainSchema.methods.generateAuthToken = function () {
 };
 
 captainSchema.methods.comparePassword = async function (password) {
-  return await bcrypt.compare(password, this.password);
+  return await bcryptCompare(password, this.password);
 };
 
 // Static method to set captain online

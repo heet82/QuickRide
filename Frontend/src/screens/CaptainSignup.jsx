@@ -14,6 +14,7 @@ function CaptainSignup() {
   const {
     handleSubmit,
     register,
+    trigger,
     formState: { errors },
   } = useForm();
 
@@ -90,12 +91,12 @@ function CaptainSignup() {
         {!showVehiclePanel ? (
           <>
             <div className="grid gap-5 sm:grid-cols-2">
-              <Field label="First name" name="firstname" register={register} error={errors.firstname} />
+              <Field label="First name" name="firstname" register={register} error={errors.firstname} rules={{ required: "First name is required" }} />
               <Field label="Last name" name="lastname" register={register} error={errors.lastname} />
             </div>
-            <Field label="Phone Number" name="phone" type="number" register={register} error={errors.phone} />
-            <Field label="Email" name="email" type="email" register={register} error={errors.email} />
-            <Field label="Password" name="password" type="password" register={register} error={errors.password} />
+            <Field label="Phone Number" name="phone" type="number" register={register} error={errors.phone} rules={{ required: "Phone number is required", minLength: { value: 10, message: "Phone number must be 10 digits" }, maxLength: { value: 10, message: "Phone number must be 10 digits" } }} />
+            <Field label="Email" name="email" type="email" register={register} error={errors.email} rules={{ required: "Email is required" }} />
+            <Field label="Password" name="password" type="password" register={register} error={errors.password} rules={{ required: "Password is required", minLength: { value: 8, message: "Password must be at least 8 characters" } }} />
 
             {responseError ? (
               <div className="rounded-2xl border border-rose-300/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
@@ -105,7 +106,10 @@ function CaptainSignup() {
 
             <button
               type="button"
-              onClick={() => setShowVehiclePanel(true)}
+              onClick={async () => {
+                const isStepValid = await trigger(["firstname", "phone", "email", "password"]);
+                if (isStepValid) setShowVehiclePanel(true);
+              }}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-300"
             >
               Next <ChevronRight size={18} />
@@ -123,15 +127,15 @@ function CaptainSignup() {
             </button>
 
             <div className="grid gap-5 sm:grid-cols-2">
-              <Field label="Vehicle colour" name="color" register={register} error={errors.color} />
-              <Field label="Vehicle capacity" name="capacity" type="number" register={register} error={errors.capacity} />
+              <Field label="Vehicle colour" name="color" register={register} error={errors.color} rules={{ required: "Vehicle colour is required", minLength: { value: 3, message: "Vehicle colour must be at least 3 characters" } }} />
+              <Field label="Vehicle capacity" name="capacity" type="number" register={register} error={errors.capacity} rules={{ required: "Vehicle capacity is required", min: { value: 1, message: "Vehicle capacity must be at least 1" } }} />
             </div>
-            <Field label="Vehicle number" name="number" register={register} error={errors.number} />
+            <Field label="Vehicle number" name="number" register={register} error={errors.number} rules={{ required: "Vehicle number is required", minLength: { value: 3, message: "Vehicle number must be at least 3 characters" } }} />
 
             <label className="block">
               <span className="mb-2 block text-sm font-medium text-slate-300">Vehicle type</span>
               <select
-                {...register("type")}
+                {...register("type", { required: "Vehicle type is required" })}
                 className="w-full rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm text-white outline-none transition focus:border-emerald-400"
               >
                 <option value="car">Car</option>
@@ -173,12 +177,12 @@ function CaptainSignup() {
   );
 }
 
-function Field({ label, name, type = "text", register, error }) {
+function Field({ label, name, type = "text", register, error, rules }) {
   return (
     <label className="block">
       <span className="mb-2 block text-sm font-medium text-slate-300">{label}</span>
       <input
-        {...register(name)}
+        {...register(name, rules)}
         type={type}
         placeholder={label}
         className="w-full rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm text-white outline-none transition focus:border-emerald-400"

@@ -3,7 +3,13 @@ const userModel = require("../models/user.model");
 const userService = require("../services/user.service");
 const { validationResult } = require("express-validator");
 const blacklistTokenModel = require("../models/blacklistToken.model");
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
+
+const hashOtp = (otp) =>
+  crypto.createHash("sha256").update(String(otp)).digest("hex");
+
+const createVerificationSessionId = () => crypto.randomUUID();
 
 module.exports.registerUser = asyncHandler(async (req, res) => {
   const errors = validationResult(req);
@@ -28,7 +34,19 @@ module.exports.registerUser = asyncHandler(async (req, res) => {
     phone
   );
 
-  const token = user.generateAuthToken();
+  const sessionVerificationId = createVerificationSessionId();
+  user.emailVerificationOtp = {
+    codeHash: null,
+    sessionId: sessionVerificationId,
+    expiresAt: null,
+    sentAt: null,
+  };
+  await user.save();
+
+  const token = user.generateAuthToken({
+    sessionEmailVerified: false,
+    sessionVerificationId,
+  });
   res
     .status(201)
     .json({ message: "User registered successfully", token, user });
@@ -40,31 +58,68 @@ module.exports.verifyEmail = asyncHandler(async (req, res) => {
     return res.status(400).json(errors.array());
   }
 
-  const { token } = req.body;
-  if (!token) {
-    return res.status(400).json({ message: "Invalid verification link", error: "Token is required" });
+  const { otp } = req.body;
+  if (!otp) {
+    return res.status(400).json({ message: "Verification OTP is required" });
   }
 
-  let decodedTokenData = jwt.verify(token, process.env.JWT_SECRET);
-  if (!decodedTokenData || decodedTokenData.purpose !== "email-verification") {
-    return res.status(400).json({ message: "You're trying to use an invalid or expired verification link", error: "Invalid token" });
-  }
-
-  let user = await userModel.findOne({ _id: decodedTokenData.id });
+  const user = await userModel.findById(req.user._id);
 
   if (!user) {
-    return res.status(404).json({ message: "User not found. Please ask for another verification link." });
+    return res.status(404).json({ message: "User not found. Please login again and try once more." });
   }
 
-  if (user.emailVerified) {
-    return res.status(400).json({ message: "Email already verified" });
+  if (!user.emailVerificationOtp?.codeHash || !user.emailVerificationOtp?.expiresAt) {
+    return res.status(400).json({ message: "Please request a new verification OTP first." });
+  }
+
+  if (
+    !req.user.sessionVerificationId ||
+    user.emailVerificationOtp.sessionId !== req.user.sessionVerificationId
+  ) {
+    return res.status(400).json({ message: "This OTP belongs to an older login session. Please request a new OTP." });
+  }
+
+  if (user.emailVerificationOtp.expiresAt.getTime() < Date.now()) {
+    return res.status(400).json({ message: "Your verification OTP has expired. Please request a new one." });
+  }
+
+  if (hashOtp(otp) !== user.emailVerificationOtp.codeHash) {
+    return res.status(400).json({ message: "Invalid verification OTP" });
   }
 
   user.emailVerified = true;
+  user.emailVerificationOtp = {
+    codeHash: null,
+    sessionId: req.user.sessionVerificationId,
+    expiresAt: null,
+    sentAt: null,
+  };
   await user.save();
+
+  const token = user.generateAuthToken({
+    sessionEmailVerified: true,
+    sessionVerificationId: req.user.sessionVerificationId,
+  });
+  res.cookie("token", token);
 
   res.status(200).json({
     message: "Email verified successfully",
+    token,
+    user: {
+      _id: user._id,
+      fullname: {
+        firstname: user.fullname.firstname,
+        lastname: user.fullname.lastname,
+      },
+      email: user.email,
+      phone: user.phone,
+      rides: user.rides,
+      socketId: user.socketId,
+      emailVerified: user.emailVerified,
+      sessionEmailVerified: true,
+      accountStatus: user.accountStatus || "active",
+    },
   });
 });
 
@@ -91,7 +146,19 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
     return res.status(404).json({ message: "Invalid email or password" });
   }
 
-  const token = user.generateAuthToken();
+  const sessionVerificationId = createVerificationSessionId();
+  user.emailVerificationOtp = {
+    codeHash: null,
+    sessionId: sessionVerificationId,
+    expiresAt: null,
+    sentAt: null,
+  };
+  await user.save();
+
+  const token = user.generateAuthToken({
+    sessionEmailVerified: false,
+    sessionVerificationId,
+  });
   res.cookie("token", token);
 
   res.json({
@@ -108,6 +175,7 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
       rides: user.rides,
       socketId: user.socketId,
       emailVerified: user.emailVerified,
+      sessionEmailVerified: false,
       accountStatus: user.accountStatus || "active",
     },
   });

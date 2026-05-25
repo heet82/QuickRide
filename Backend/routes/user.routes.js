@@ -12,7 +12,12 @@ router.post("/register",
     userController.registerUser
 );
 
-router.post("/verify-email", userController.verifyEmail);
+router.post(
+    "/verify-email",
+    authUser,
+    body("otp").isLength({ min: 6, max: 6 }).withMessage("Verification OTP must be 6 digits"),
+    userController.verifyEmail
+);
 
 router.post("/login", 
     body("email").isEmail().withMessage("Invalid Email"),

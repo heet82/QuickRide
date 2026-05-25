@@ -4,7 +4,7 @@ const userModel = require("../models/user.model");
 const captainModel = require("../models/captain.model");
 const rideModel = require("../models/ride.model");
 
-const COMMISSION_RATE = Number(process.env.ADMIN_COMMISSION_RATE || 0.2);
+const COMMISSION_RATE = Number(process.env.ADMIN_COMMISSION_RATE || 0.1);
 
 function formatName(fullname = {}) {
   return [fullname.firstname, fullname.lastname].filter(Boolean).join(" ").trim();
@@ -78,18 +78,26 @@ function mapRideForAdmin(ride) {
 }
 
 function calculateRideCommission(ride) {
+  if (typeof ride?.payment?.settlement?.adminAmount === "number") {
+    return roundCurrency(ride.payment.settlement.adminAmount);
+  }
+
+  if (typeof ride?.adminCommission === "number") {
+    return roundCurrency(ride.adminCommission);
+  }
+
   return roundCurrency((ride.fare || 0) * COMMISSION_RATE);
 }
 
-async function getCompletedRides() {
+async function getSettledRides() {
   return rideModel
-    .find({ status: "completed" })
-    .select("fare status createdAt updatedAt")
+    .find({ "payment.settlement.creditedAt": { $exists: true } })
+    .select("fare adminCommission payment status createdAt updatedAt")
     .lean();
 }
 
 async function buildRevenueSummary() {
-  const completedRides = await getCompletedRides();
+  const completedRides = await getSettledRides();
   const today = getStartOfToday();
   const month = getStartOfMonth();
 
@@ -110,7 +118,11 @@ async function buildRevenueSummary() {
   }));
 
   completedRides.forEach((ride) => {
-    const completedAt = ride.updatedAt || ride.createdAt;
+    const completedAt =
+      ride.payment?.settlement?.creditedAt ||
+      ride.payment?.paidAt ||
+      ride.updatedAt ||
+      ride.createdAt;
     const commission = calculateRideCommission(ride);
 
     totalRevenue += commission;
@@ -146,6 +158,23 @@ async function buildRevenueSummary() {
     totalRides: completedRides.length,
     ridesPerDay: ridesPerDay.map(({ key, ...entry }) => entry),
     revenuePerMonth: revenuePerMonth.map(({ key, ...entry }) => entry),
+  };
+}
+
+async function getAdminFinancialSummary() {
+  const [summary] = await adminModel.aggregate([
+    {
+      $group: {
+        _id: null,
+        walletBalance: { $sum: "$walletBalance" },
+        lifetimeRevenue: { $sum: "$lifetimeRevenue" },
+      },
+    },
+  ]);
+
+  return {
+    walletBalance: roundCurrency(summary?.walletBalance || 0),
+    lifetimeRevenue: roundCurrency(summary?.lifetimeRevenue || 0),
   };
 }
 
@@ -227,7 +256,7 @@ module.exports.loginAdmin = async (req, res) => {
 
 module.exports.getDashboardStats = async (_req, res) => {
   try {
-    const [totalUsers, totalCaptains, activeRides, completedRidesToday, revenueSummary] =
+    const [totalUsers, totalCaptains, activeRides, completedRidesToday, revenueSummary, financialSummary] =
       await Promise.all([
         userModel.countDocuments(),
         captainModel.countDocuments(),
@@ -239,6 +268,7 @@ module.exports.getDashboardStats = async (_req, res) => {
           updatedAt: { $gte: getStartOfToday() },
         }),
         buildRevenueSummary(),
+        getAdminFinancialSummary(),
       ]);
 
     return res.status(200).json({
@@ -247,6 +277,8 @@ module.exports.getDashboardStats = async (_req, res) => {
       activeRides,
       completedRidesToday,
       totalRevenue: revenueSummary.totalRevenue,
+      walletBalance: financialSummary.walletBalance,
+      lifetimeRevenue: financialSummary.lifetimeRevenue,
       ridesPerDay: revenueSummary.ridesPerDay,
       revenuePerMonth: revenueSummary.revenuePerMonth,
     });
@@ -462,12 +494,17 @@ module.exports.cancelRide = async (req, res) => {
 
 module.exports.getRevenue = async (_req, res) => {
   try {
-    const revenueSummary = await buildRevenueSummary();
+    const [revenueSummary, financialSummary] = await Promise.all([
+      buildRevenueSummary(),
+      getAdminFinancialSummary(),
+    ]);
     return res.status(200).json({
       totalRevenue: revenueSummary.totalRevenue,
       todayRevenue: revenueSummary.todayRevenue,
       monthlyRevenue: revenueSummary.monthlyRevenue,
       totalRides: revenueSummary.totalRides,
+      walletBalance: financialSummary.walletBalance,
+      lifetimeRevenue: financialSummary.lifetimeRevenue,
       commissionRate: COMMISSION_RATE,
       ridesPerDay: revenueSummary.ridesPerDay,
       revenuePerMonth: revenueSummary.revenuePerMonth,

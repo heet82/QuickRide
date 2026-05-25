@@ -1,19 +1,27 @@
 const mongoose = require("mongoose");
 
-let MONGO_DB = {
+const MONGO_DB = {
   production: { url: process.env.MONGODB_PROD_URL, type: "Atlas" },
   development: { url: process.env.MONGODB_DEV_URL, type: "Compass" },
 };
 
-let environment = process.env.ENVIRONMENT;
+const environment = process.env.ENVIRONMENT || "development";
+const mongoConfig = MONGO_DB[environment];
+const mongoUrl = mongoConfig?.url;
+const dbName = process.env.MONGODB_DB_NAME || "QuickRideDB";
+
+if (!mongoUrl) {
+  console.error(`MongoDB URL is missing for ENVIRONMENT=${environment}`);
+  process.exit(1);
+}
 
 mongoose
-  .connect(MONGO_DB[environment].url)
+  .connect(mongoUrl, { dbName })
   .then(() => {
-    console.log("Connected to Mongo DB", MONGO_DB[environment].type);
+    console.log(`Connected to Mongo DB ${mongoConfig.type} (db: ${dbName})`);
   })
-  .catch(() => {
-    console.log("Failed to connect to MongoDB");
+  .catch((err) => {
+    console.log("Failed to connect to MongoDB:", err.message);
   });
 
 module.exports = mongoose.connection;

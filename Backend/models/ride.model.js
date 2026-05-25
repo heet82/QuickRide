@@ -61,7 +61,6 @@ const rideSchema = new mongoose.Schema(
       // Razorpay order ID (created when user initiates payment)
       orderId: {
         type: String,
-        index: true,
       },
       // Razorpay payment ID (received after successful payment)
       paymentId: {
@@ -96,6 +95,15 @@ const rideSchema = new mongoose.Schema(
         amount: Number,
         status: String,
         refundedAt: Date,
+      },
+      settlement: {
+        captainAmount: Number,
+        adminAmount: Number,
+        adminId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Admin",
+        },
+        creditedAt: Date,
       },
       // Error details if payment failed
       error: {

@@ -37,6 +37,8 @@ function UserLogin() {
         throw new Error("Token not received from server");
       }
 
+      localStorage.removeItem("token");
+      localStorage.removeItem("userData");
       localStorage.setItem("token", response.data.token);
       localStorage.setItem(
         "userData",

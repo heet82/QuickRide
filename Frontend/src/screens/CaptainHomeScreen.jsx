@@ -49,7 +49,7 @@ const defaultRideData = {
 function CaptainHomeScreen() {
   const token = localStorage.getItem("token");
 
-  const { captain } = useCaptain();
+  const { captain, setCaptain } = useCaptain();
   const { socket } = useContext(SocketDataContext);
   const [loading, setLoading] = useState(false);
   const { alert, showAlert, hideAlert } = useAlert();
@@ -93,6 +93,23 @@ function CaptainHomeScreen() {
   );
   const [isRideMinimized, setIsRideMinimized] = useState(false);
 
+  const refreshCaptainProfile = async () => {
+    const response = await axios.get(`${import.meta.env.VITE_SERVER_URL}/captain/profile`, {
+      headers: {
+        token,
+      },
+    });
+
+    const latestCaptain = response.data?.captain;
+    if (latestCaptain) {
+      setCaptain(latestCaptain);
+      localStorage.setItem(
+        "userData",
+        JSON.stringify({ type: "captain", data: latestCaptain })
+      );
+    }
+  };
+
   const acceptRide = async () => {
     try {
       if (newRide._id != "") {
@@ -108,6 +125,9 @@ function CaptainHomeScreen() {
         );
         setLoading(false);
         setShowBtn("otp");
+        setNewRide(response.data);
+        setOtp("");
+        setError("");
         
         // Update map with pickup location coordinates
         if (riderLocation.ltd && riderLocation.lng) {
@@ -146,7 +166,9 @@ function CaptainHomeScreen() {
           setMapLng(riderLocation.lng);
         }
         
+        setNewRide(response.data);
         setShowBtn("end-ride");
+        setError("");
         setLoading(false);
         Console.log(response);
       }
@@ -161,7 +183,7 @@ function CaptainHomeScreen() {
     try {
       if (newRide._id != "") {
         setLoading(true);
-        await axios.post(
+        const response = await axios.post(
           `${import.meta.env.VITE_SERVER_URL}/ride/end-ride`,
           {
             rideId: newRide._id,
@@ -179,13 +201,10 @@ function CaptainHomeScreen() {
           setMapLng(riderLocation.lng);
         }
         
-        setShowBtn("accept");
+        setNewRide(response.data);
+        await refreshCaptainProfile();
         setLoading(false);
-        setShowCaptainDetailsPanel(true);
-        setShowNewRidePanel(false);
-        setNewRide(defaultRideData);
-        localStorage.removeItem("rideDetails");
-        localStorage.removeItem("showPanel");
+        clearRideData();
       }
     } catch (err) {
       setLoading(false);
@@ -243,8 +262,13 @@ function CaptainHomeScreen() {
     setShowNewRidePanel(false);
     setIsRideMinimized(false);
     setNewRide(defaultRideData);
+    setOtp("");
+    setError("");
+    setMessages([]);
     localStorage.removeItem("rideDetails");
     localStorage.removeItem("showPanel");
+    localStorage.removeItem("showBtn");
+    localStorage.removeItem("messages");
   }
 
   // Track if component is mounted to prevent state updates after unmount
@@ -279,6 +303,8 @@ function CaptainHomeScreen() {
       setShowNewRidePanel(true);
       setIsRideMinimized(false);
       setShowCaptainDetailsPanel(false);
+      setOtp("");
+      setError("");
       
       // Play notification sound (optional)
       try {
@@ -294,6 +320,17 @@ function CaptainHomeScreen() {
       Console.log("Ride cancelled:", data);
       updateLocation();
       clearRideData();
+    };
+
+    const handlePaymentReceived = async (data) => {
+      Console.log("Payment received:", data);
+      showAlert("Payment received", `Rs. ${data.amount} has been added to your wallet`, "success");
+
+      try {
+        await refreshCaptainProfile();
+      } catch (error) {
+        Console.error("Failed to refresh captain profile after payment:", error);
+      }
     };
 
     // Handler for status updates from server
@@ -312,6 +349,7 @@ function CaptainHomeScreen() {
     // Register event listeners
     socket.on("new-ride", handleNewRide);
     socket.on("ride-cancelled", handleRideCancelled);
+    socket.on("payment-received", handlePaymentReceived);
     socket.on("status-update", handleStatusUpdate);
     socket.on("location-updated", handleLocationUpdated);
 
@@ -321,6 +359,7 @@ function CaptainHomeScreen() {
       clearInterval(locationInterval);
       socket.off("new-ride", handleNewRide);
       socket.off("ride-cancelled", handleRideCancelled);
+      socket.off("payment-received", handlePaymentReceived);
       socket.off("status-update", handleStatusUpdate);
       socket.off("location-updated", handleLocationUpdated);
     };
@@ -353,8 +392,8 @@ function CaptainHomeScreen() {
   }, [showNewRidePanel, showBtn]);
 
   const calculateEarnings = () => {
-    let Totalearnings = 0;
-    let Todaysearning = 0;
+    let totalSettledEarnings = 0;
+    let todaySettledEarnings = 0;
 
     let acceptedRides = 0;
     let cancelledRides = 0;
@@ -369,16 +408,20 @@ function CaptainHomeScreen() {
     );
 
     captain.rides.forEach((ride) => {
+      const settledAt = ride?.payment?.settlement?.creditedAt || ride?.payment?.paidAt || null;
+      const rideIncome = typeof ride.driverFare === "number" ? ride.driverFare : ride.fare;
+
+      if (settledAt) {
+        totalSettledEarnings += rideIncome;
+      }
+
       if (ride.status === "completed") {
         acceptedRides++;
         distanceTravelled += ride.distance;
-        // Use driverFare if available; fallback to fare
-        const rideIncome = typeof ride.driverFare === "number" ? ride.driverFare : ride.fare;
-        Totalearnings += rideIncome;
       }
 
       if (ride.status === "cancelled") cancelledRides++;
-      const rideDate = new Date(ride.updatedAt);
+      const rideDate = new Date(settledAt || ride.updatedAt);
 
       const rideDateWithoutTime = new Date(
         rideDate.getFullYear(),
@@ -388,14 +431,16 @@ function CaptainHomeScreen() {
 
       if (
         rideDateWithoutTime.getTime() === todayWithoutTime.getTime() &&
-        ride.status === "completed"
+        (settledAt || ride.status === "completed")
       ) {
-        const rideIncome = typeof ride.driverFare === "number" ? ride.driverFare : ride.fare;
-        Todaysearning += rideIncome;
+        todaySettledEarnings += rideIncome;
       }
     });
 
-    setEarnings({ total: Totalearnings, today: Todaysearning });
+    setEarnings({
+      total: typeof captain.walletBalance === "number" ? captain.walletBalance : totalSettledEarnings,
+      today: todaySettledEarnings,
+    });
     setRides({
       accepted: acceptedRides,
       cancelled: cancelledRides,

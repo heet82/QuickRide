@@ -16,9 +16,101 @@
 const Razorpay = require("razorpay");
 const crypto = require("crypto");
 const rideModel = require("../models/ride.model");
+const captainModel = require("../models/captain.model");
+const adminModel = require("../models/admin.model");
 
 // Initialize Razorpay instance
 let razorpay = null;
+
+const roundCurrency = (value) => Number((value || 0).toFixed(2));
+
+const getSettlementAmounts = (ride) => {
+  const captainAmount =
+    typeof ride.driverFare === "number"
+      ? roundCurrency(ride.driverFare)
+      : roundCurrency((ride.fare || 0) * 0.9);
+  const adminAmount =
+    typeof ride.adminCommission === "number"
+      ? roundCurrency(ride.adminCommission)
+      : roundCurrency((ride.fare || 0) - captainAmount);
+
+  return { captainAmount, adminAmount };
+};
+
+const getPrimaryAdmin = async () => {
+  return adminModel.findOne({ role: "admin" }).sort({ createdAt: 1 }).select("_id");
+};
+
+const hydrateRide = async (rideId) => {
+  return rideModel
+    .findById(rideId)
+    .populate("user", "fullname email phone socketId")
+    .populate("captain", "fullname phone vehicle socketId walletBalance lifetimeEarnings");
+};
+
+const settleRidePayment = async (rideId) => {
+  const ride = await rideModel.findById(rideId).select("fare driverFare adminCommission captain payment");
+
+  if (!ride) {
+    throw new Error("Ride not found while settling payment");
+  }
+
+  if (!ride.captain) {
+    console.warn(`[Payment] Settlement skipped for ride ${rideId}: no captain assigned yet`);
+    return hydrateRide(rideId);
+  }
+
+  if (ride.payment?.settlement?.creditedAt) {
+    return hydrateRide(rideId);
+  }
+
+  const admin = await getPrimaryAdmin();
+  const { captainAmount, adminAmount } = getSettlementAmounts(ride);
+
+  const settlementRide = await rideModel.findOneAndUpdate(
+    {
+      _id: rideId,
+      "payment.settlement.creditedAt": { $exists: false },
+    },
+    {
+      $set: {
+        "payment.settlement.captainAmount": captainAmount,
+        "payment.settlement.adminAmount": adminAmount,
+        "payment.settlement.adminId": admin?._id || null,
+        "payment.settlement.creditedAt": new Date(),
+      },
+    },
+    { new: true }
+  ).select("captain");
+
+  if (!settlementRide) {
+    return hydrateRide(rideId);
+  }
+
+  await captainModel.findByIdAndUpdate(settlementRide.captain, {
+    $inc: {
+      walletBalance: captainAmount,
+      lifetimeEarnings: captainAmount,
+    },
+  });
+
+  if (admin?._id) {
+    await adminModel.findByIdAndUpdate(admin._id, {
+      $inc: {
+        walletBalance: adminAmount,
+        lifetimeRevenue: adminAmount,
+      },
+    });
+  } else {
+    console.warn(`[Payment] No admin account found while settling ride ${rideId}`);
+  }
+
+  console.log(
+    `[Payment] ✓ Settlement credited for ride ${rideId}: captain ₹${captainAmount}, admin ₹${adminAmount}`
+  );
+
+  return hydrateRide(rideId);
+};
 
 /**
  * Initialize Razorpay with API keys
@@ -213,7 +305,7 @@ const processPayment = async (paymentData) => {
     }
 
     // Update ride with payment details
-    const updatedRide = await rideModel.findByIdAndUpdate(
+    await rideModel.findByIdAndUpdate(
       ride._id,
       {
         "payment.paymentId": razorpay_payment_id,
@@ -226,8 +318,9 @@ const processPayment = async (paymentData) => {
         signature: razorpay_signature,
       },
       { new: true }
-    ).populate("user", "fullname email phone")
-     .populate("captain", "fullname phone vehicle");
+    );
+
+    const updatedRide = await settleRidePayment(ride._id);
 
     console.log(`[Payment] ✓ Payment processed for ride ${ride._id}: ${razorpay_payment_id}`);
 
@@ -403,10 +496,11 @@ const handleWebhook = async (event, signature) => {
     switch (eventType) {
       case "payment.captured":
         // Payment successful
-        const paymentEntity = payload.payment.entity;
-        const orderId = paymentEntity.order_id;
-        
-        await rideModel.findOneAndUpdate(
+        {
+          const paymentEntity = payload.payment.entity;
+          const orderId = paymentEntity.order_id;
+
+          const ride = await rideModel.findOneAndUpdate(
           { "payment.orderId": orderId },
           {
             "payment.paymentId": paymentEntity.id,
@@ -414,26 +508,35 @@ const handleWebhook = async (event, signature) => {
             "payment.method": paymentEntity.method,
             "payment.paidAt": new Date(),
             paymentID: paymentEntity.id,
+          },
+          { new: true }
+        ).select("_id");
+
+          if (ride?._id) {
+            await settleRidePayment(ride._id);
           }
-        );
-        console.log(`[Payment] ✓ Webhook: Payment captured for order ${orderId}`);
+
+          console.log(`[Payment] ✓ Webhook: Payment captured for order ${orderId}`);
+        }
         break;
 
       case "payment.failed":
         // Payment failed
-        const failedPayment = payload.payment.entity;
-        await rideModel.findOneAndUpdate(
-          { "payment.orderId": failedPayment.order_id },
-          {
-            "payment.status": "failed",
-            "payment.error": {
-              code: failedPayment.error_code,
-              description: failedPayment.error_description,
-              reason: failedPayment.error_reason,
-            },
-          }
-        );
-        console.log(`[Payment] ✗ Webhook: Payment failed for order ${failedPayment.order_id}`);
+        {
+          const failedPayment = payload.payment.entity;
+          await rideModel.findOneAndUpdate(
+            { "payment.orderId": failedPayment.order_id },
+            {
+              "payment.status": "failed",
+              "payment.error": {
+                code: failedPayment.error_code,
+                description: failedPayment.error_description,
+                reason: failedPayment.error_reason,
+              },
+            }
+          );
+          console.log(`[Payment] ✗ Webhook: Payment failed for order ${failedPayment.order_id}`);
+        }
         break;
 
       case "refund.created":

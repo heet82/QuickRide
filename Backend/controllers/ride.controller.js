@@ -274,12 +274,16 @@ module.exports.cancelRide = async (req, res) => {
 
   try {
     const ride = await rideModel.findOneAndUpdate(
-      { _id: rideId },
+      { _id: rideId, user: req.user._id },
       {
         status: "cancelled",
       },
       { new: true }
     );
+
+    if (!ride) {
+      return res.status(404).json({ message: "Ride not found or you are not allowed to cancel it" });
+    }
 
     const pickupCoordinates = await mapService.getAddressCoordinate(ride.pickup);
     const captainsInRadius = await mapService.getCaptainsInTheRadius(

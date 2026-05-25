@@ -1,5 +1,8 @@
 const mongoose = require("mongoose");
-const bcrypt = require("bcrypt");
+const bcrypt = require("bcryptjs");
+const { promisify } = require("util");
+const bcryptHash = promisify(bcrypt.hash);
+const bcryptCompare = promisify(bcrypt.compare);
 const jwt = require("jsonwebtoken");
 
 const userSchema = new mongoose.Schema(
@@ -37,7 +40,25 @@ const userSchema = new mongoose.Schema(
     },
     emailVerified: {
       type: Boolean,
-      default: true,  // just for now it is true else default it is false and then after verification it will become true 
+      default: false,
+    },
+    emailVerificationOtp: {
+      codeHash: {
+        type: String,
+        default: null,
+      },
+      sessionId: {
+        type: String,
+        default: null,
+      },
+      expiresAt: {
+        type: Date,
+        default: null,
+      },
+      sentAt: {
+        type: Date,
+        default: null,
+      },
     },
     accountStatus: {
       type: String,
@@ -60,17 +81,29 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.statics.hashPassword = async function (password) {
-  return await bcrypt.hash(password, 10);
+  return await bcryptHash(password, 10);
 };
 
-userSchema.methods.generateAuthToken = function () {
-  return jwt.sign({ id: this._id, userType: "user", role: this.role }, process.env.JWT_SECRET, {
-    expiresIn: "24h",
-  });
+userSchema.methods.generateAuthToken = function (options = {}) {
+  const { sessionEmailVerified = false, sessionVerificationId = null } = options;
+
+  return jwt.sign(
+    {
+      id: this._id,
+      userType: "user",
+      role: this.role,
+      sessionEmailVerified,
+      sessionVerificationId,
+    },
+    process.env.JWT_SECRET,
+    {
+      expiresIn: "24h",
+    }
+  );
 };
 
 userSchema.methods.comparePassword = async function (password) {
-  return await bcrypt.compare(password, this.password);
+  return await bcryptCompare(password, this.password);
 };
 
 module.exports = mongoose.model("User", userSchema);

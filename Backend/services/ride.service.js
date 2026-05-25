@@ -107,21 +107,45 @@ module.exports.confirmRide = async ({ rideId, captain }) => {
   }
 
   try {
-    await rideModel.findOneAndUpdate(
+    const acceptedRide = await rideModel.findOneAndUpdate(
       {
         _id: rideId,
+        status: "pending",
       },
       {
         status: "accepted",
         captain: captain._id,
-      }
+      },
+      { new: true }
     );
+
+    if (!acceptedRide) {
+      const existingRide = await rideModel.findById(rideId).select("status captain");
+
+      if (!existingRide) {
+        throw new Error("Ride not found");
+      }
+
+      if (
+        existingRide.status === "accepted" &&
+        existingRide.captain &&
+        existingRide.captain.toString() !== captain._id.toString()
+      ) {
+        throw new Error("The ride is accepted by another captain before you. Better luck next time.");
+      }
+
+      throw new Error(`Ride cannot be accepted while it is ${existingRide.status}`);
+    }
 
     const captainData = await captainModel.findOne({ _id: captain._id });
 
-    captainData.rides.push(rideId);
-
-    await captainData.save();
+    if (
+      captainData &&
+      !captainData.rides.some((existingRideId) => existingRideId.toString() === rideId.toString())
+    ) {
+      captainData.rides.push(rideId);
+      await captainData.save();
+    }
 
     const ride = await rideModel
       .findOne({
@@ -159,6 +183,10 @@ module.exports.startRide = async ({ rideId, otp, captain }) => {
     throw new Error("Ride not found");
   }
 
+  if (!ride.captain || ride.captain._id.toString() !== captain._id.toString()) {
+    throw new Error("You are not assigned to this ride");
+  }
+
   if (ride.status !== "accepted") {
     throw new Error("Ride not accepted");
   }
@@ -167,16 +195,21 @@ module.exports.startRide = async ({ rideId, otp, captain }) => {
     throw new Error("Invalid OTP");
   }
 
-  await rideModel.findOneAndUpdate(
+  const updatedRide = await rideModel.findOneAndUpdate(
     {
       _id: rideId,
+      captain: captain._id,
     },
     {
       status: "ongoing",
-    }
-  );
+    },
+    { new: true }
+  )
+    .populate("user")
+    .populate("captain")
+    .select("+otp");
 
-  return ride;
+  return updatedRide;
 };
 
 module.exports.endRide = async ({ rideId, captain }) => {
@@ -201,14 +234,19 @@ module.exports.endRide = async ({ rideId, captain }) => {
     throw new Error("Ride not ongoing");
   }
 
-  await rideModel.findOneAndUpdate(
+  const updatedRide = await rideModel.findOneAndUpdate(
     {
       _id: rideId,
+      captain: captain._id,
     },
     {
       status: "completed",
-    }
-  );
+    },
+    { new: true }
+  )
+    .populate("user")
+    .populate("captain")
+    .select("+otp");
 
-  return ride;
+  return updatedRide;
 };

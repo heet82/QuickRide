@@ -29,6 +29,7 @@ router.post('/confirm',
 
 
 router.get('/cancel',
+    authMiddleware.authUser,
     query('rideId').isMongoId().withMessage('Invalid ride id'),
     rideController.cancelRide
 )

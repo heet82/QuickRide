@@ -26,6 +26,8 @@ function CaptainLogin() {
           data
         );
         Console.log(response);
+        localStorage.removeItem("token");
+        localStorage.removeItem("userData");
         localStorage.setItem("token", response.data.token);
         localStorage.setItem(
           "userData",

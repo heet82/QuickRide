@@ -1,12 +1,32 @@
 const asyncHandler = require("express-async-handler");
 const { validationResult } = require("express-validator");
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 
-const { sendMail } = require("../services/mail.service");
+const { sendMail, getMailConfigStatus } = require("../services/mail.service");
 let { fillTemplate } = require("../templates/mail.template");
 
 const captainModel = require("../models/captain.model");
 const userModel = require("../models/user.model");
+
+const isProduction = String(process.env.ENVIRONMENT || "").trim() === "production";
+const OTP_EXPIRY_MINUTES = 10;
+
+const generateEmailOtp = () => crypto.randomInt(100000, 1000000).toString();
+const hashOtp = (otp) =>
+  crypto.createHash("sha256").update(String(otp)).digest("hex");
+
+const getVerificationTarget = async (req) => {
+  if (req.userType === "user") {
+    return userModel.findById(req.user._id);
+  }
+
+  if (req.userType === "captain") {
+    return captainModel.findById(req.captain._id);
+  }
+
+  return null;
+};
 
 module.exports.sendVerificationEmail = asyncHandler(async (req, res) => {
   const errors = validationResult(req);
@@ -14,54 +34,61 @@ module.exports.sendVerificationEmail = asyncHandler(async (req, res) => {
     return res.status(400).json(errors.array());
   }
 
-  let user;
-
-  if (req.userType === "user") {
-    user = req.user;
-  } else if (req.userType === "captain") {
-    user = req.captain;
-  } else {
+  if (!["user", "captain"].includes(req.userType)) {
     return res.status(400).json({ message: "The email verification link is invalid because of incorrect user type" });
   }
 
-  if (user.emailVerified) {
-    return res.status(400).json({ message: "Your email is already verified. You may continue using the application." });
+  const user = await getVerificationTarget(req);
+
+  if (!user) {
+    return res.status(404).json({ message: "User not found. Please login again and try once more." });
   }
 
-  const token = jwt.sign(
-    { id: user._id, userType: req.userType, purpose: "email-verification" },
-    process.env.JWT_SECRET,
-    {
-      expiresIn: "15m",
-    }
-  );
+  const otp = generateEmailOtp();
+  const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
+  const sessionId = req.user?.sessionVerificationId || req.captain?.sessionVerificationId || null;
 
-  if (!token) {
-    return res
-      .status(500)
-      .json({ message: "We're unable to generate a verification link at the moment. Please try again shortly." });
-  }
+  user.emailVerificationOtp = {
+    codeHash: hashOtp(otp),
+    sessionId,
+    expiresAt,
+    sentAt: new Date(),
+  };
+  await user.save();
 
   try {
-    const verification_link = `${process.env.CLIENT_URL}/${req.userType}/verify-email?token=${token}`;
+    const mailStatus = getMailConfigStatus();
+
+    if (!mailStatus.configured && !isProduction) {
+      console.warn(`[Mail] Verification OTP fallback in development: ${mailStatus.reason}`);
+
+      return res.status(200).json({
+        message: "Email service is not configured, so an OTP was generated for local testing.",
+        deliveryMode: "otp",
+        verificationOtp: otp,
+        user: {
+          email: user.email,
+          fullname: user.fullname,
+        },
+      });
+    }
 
     let mailHtml = fillTemplate({
-      title: "Email Verification Required",
+      title: "Verify Your QuickRide Email",
       name: user.fullname.firstname,
-      message: "Thank you for signing up with QuickRide! To complete your registration and activate your account, please verify your email address by clicking the button below.",
-      cta_link: verification_link,
-      cta_text: "Verify Email",
-      note: "For your security, this verification link is valid for only <strong>15 minutes</strong>.  If the link expires, you can request a new one from the login page. <br/>If you did not create a QuickRide account, please disregard this email.",
+      message: "Use the OTP below to verify your QuickRide account and activate email access.",
+      otp_code: otp,
+      note: `This OTP is valid for <strong>${OTP_EXPIRY_MINUTES} minutes</strong>. If you did not request this verification, you can safely ignore this email.`,
     });
 
-    const result = await sendMail(
+    await sendMail(
       user.email,
-      "QuickRide - Email Verification",
+      "QuickRide - Email Verification OTP",
       mailHtml
     );
 
     return res.status(200).json({
-      message: "Verification email sent successfully",
+      message: "Verification OTP sent successfully",
       user: {
         email: user.email,
         fullname: user.fullname,
@@ -71,7 +98,7 @@ module.exports.sendVerificationEmail = asyncHandler(async (req, res) => {
     console.error("Error sending verification email:", error);
     return res
       .status(500)
-      .json({ message: "Failed to send verification email" });
+      .json({ message: error.message || "Failed to send verification email" });
   }
 });
 
@@ -99,6 +126,17 @@ module.exports.forgotPassword = asyncHandler(async (req, res) => {
   );
 
   const resetLink = `${process.env.CLIENT_URL}/${userType}/reset-password?token=${token}`;
+  const mailStatus = getMailConfigStatus();
+
+  if (!mailStatus.configured && !isProduction) {
+    console.warn(`[Mail] Reset password fallback in development: ${mailStatus.reason}`);
+
+    return res.status(200).json({
+      message: "Email service is not configured, so a reset link was generated for local testing.",
+      deliveryMode: "link",
+      resetLink,
+    });
+  }
 
   let mailHtml = fillTemplate({
     title: "Reset Password",

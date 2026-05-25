@@ -34,7 +34,7 @@ function UserProtectedWrapper({ children }) {
             "userData",
             JSON.stringify({ type: "user", data: user })
           );
-          setIsVerified(user.emailVerified);
+          setIsVerified(user.sessionEmailVerified === true);
         }
       })
       .catch(() => {
